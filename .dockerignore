@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+.venv
+venv
+__pycache__
+*.py[cod]
+ChromeBetaRadarProfile
+data
+users.txt
+auto_discovered.txt
+events.jsonl
+*.zip

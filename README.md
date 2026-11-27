@@ -1,73 +1,61 @@
-# TikTok Chest Radar Cloud v10 Free — 5 LIVE slots + external keepalive
+# TikTok Chest Radar Cloud V11 — Docker build fix
 
-This edition targets Render Free and configures **five concurrent LIVE WebSocket sessions**. It remains a best-effort configuration: Render Free has 512 MB RAM, and Chromium headless plus five live streams can exceed available memory under some conditions. Watch Render Metrics / Events. If the service restarts or memory approaches the limit, lower both `MAX_CONCURRENCY` and `SCAN_CONCURRENCY` to `2` or `3`.
+This update fixes the Render build failure shown in the V10 log.
 
-## What changed
+## Why V10 failed
 
-- Render Web Service plan is `free`; no Persistent Disk is declared.
-- `MAX_CONCURRENCY=5` and `SCAN_CONCURRENCY=5`; the dashboard permits 1–5 sessions.
-- Scanner starts automatically at service startup (`AUTO_START=1`).
-- Public read-only heartbeat routes: `/health` and `/keepalive`.
-- Data is stored under `/tmp/tiktok-chest-radar-data`. This is ephemeral and can be lost on restarts, redeploys, or spin-down.
-- Chromium remains headless for automatic discovery from TikTok's LIVE feed.
+V10 used the Render native Python runtime with:
 
-## Keep the Render Free service awake with an external cron/uptime monitor
+```sh
+python -m playwright install --with-deps chromium
+```
 
-Render Free web services spin down after 15 consecutive minutes without an incoming HTTP request or an incoming WebSocket message. A cron task that merely runs on another machine but does **not** call this service will not keep it awake.
+The `--with-deps` option tries to install Linux system packages. Render's native build environment attempted to switch to root (`su`) and failed with `Authentication failure`.
 
-Configure your external cron provider (for example, cron-job.org or an uptime monitor) with:
+## What V11 changes
 
-- Method: `GET`
-- URL: `https://YOUR-SERVICE.onrender.com/keepalive`
-- Interval: every **10 minutes** (not 15 minutes; leave margin for scheduling delays)
-- Expected response: HTTP `200` with JSON containing `"ok": true`
+- Switches Render Blueprint to `runtime: docker`.
+- Installs Python dependencies and headless Chromium inside the Docker image build, where package installation runs with root permissions.
+- Uses Playwright `1.65.2`, matching the version resolved in the supplied Render build log.
+- Installs Chromium headless shell only to reduce image size; the application runs Chromium headless.
+- Keeps the Free plan and the requested five LIVE slots.
+- Keeps `/health` and `/keepalive` endpoints.
+- Keeps all credentials as Render environment variables; no secrets are committed.
 
-You can also use `https://YOUR-SERVICE.onrender.com/health`. The endpoint is intentionally public and read-only; it exposes only service health and session counts, not secrets or dashboard state.
+## Update the GitHub repository
 
-**Important:** use an external scheduler/monitor if it is free. A Render Cron Job is a separate billable service (Render documents a minimum monthly charge per cron-job service); it is not the free keepalive mechanism described above. The external pings can keep a Free Web Service active while delivered on time, but they do not prevent Render from restarting the instance, do not provide persistent storage, and do not guarantee 24/7 availability. Render Free includes 750 instance-hours per workspace per calendar month; other Free services in the same workspace share that allowance.
+Copy the contents of this `TikTokChestRadar` folder into the root of your cloned `botttik` repository. Keep the repository's existing `.git` folder. Do not copy `.env`.
 
-## Free plan limits and memory warning
-
-- Render Free web services have 512 MB RAM and can be restarted by Render.
-- Free services spin down after 15 minutes without qualifying inbound traffic.
-- Free web services have ephemeral storage and do not support Persistent Disks.
-- Five sessions are configured because that is the requested scan concurrency, **not because five is guaranteed stable on 512 MB**. Chromium is memory-heavy. If Render reports an out-of-memory exit or restarts, set `MAX_CONCURRENCY=3` and `SCAN_CONCURRENCY=3`, redeploy, then test. If still unstable, use 2.
-- One free web service running all month is about 720 hours; the workspace allowance is 750 hours, shared with other free services.
-
-Sources: https://render.com/docs/free and https://render.com/changelog/free-web-services-now-remain-active-while-receiving-websocket-messages
-
-## Deploy
-
-1. Push this folder's contents to the root of your GitHub repository. `render.yaml` must be in the repository root.
-2. In Render choose **New → Blueprint**, connect the repository and branch `main`.
-3. Confirm the Blueprint says `plan: free`, no disk, and environment values `MAX_CONCURRENCY=5`, `SCAN_CONCURRENCY=5`.
-4. Add secrets in Render Environment (do not commit them):
-   - `TELEGRAM_BOT_TOKEN`: a newly rotated token from BotFather. Revoke the token pasted in the earlier chat.
-   - `TELEGRAM_CHAT_ID`: `-5323236615` only if that is still the intended destination.
-   - `DASHBOARD_PASSWORD`: a long, unique password.
-   - `SIGN_API_KEY_1` and `SIGN_API_KEY_2`: optional compatible signing-service keys; leave blank if unavailable.
-5. Deploy, copy the service URL, and configure your external cron GET to `/keepalive` every 10 minutes.
-
-## Telegram message and chest timer
-
-One confirmed chest event sends one Telegram message with the LIVE username, total coins, recipient count, integer quotient/remainder, LIVE link and inline countdown link. Ratio is a whole-number division summary, not probability or a guaranteed payout. The countdown UI can render milliseconds, but the upstream TikTok timestamp may have only second-level precision.
-
-## Detection limitations
-
-- Discovery only sees LIVE rooms surfaced in TikTok's feed; it does not enumerate every LIVE globally.
-- TikTok can challenge/block headless Chromium with login checks, CAPTCHA, region restrictions or anti-bot protections.
-- `EnvelopeEvent` and `SuperFanBoxEvent` detect parsed events delivered to the connected session. If a chest started before the scanner joins and TikTok does not replay its current state, it may be missed. A connected room with no chest event is not proof no chest is active.
-- TikTokLive is an unofficial integration and may break when TikTok changes its protocol or signing requirements.
-- Neither the cron pinger nor this code can guarantee 100% detection or uninterrupted 24/7 operation on Render Free.
-
-## GitHub push (Windows CMD)
-
-Run `PUSH_TO_GITHUB.cmd` from this folder, or:
+Then run:
 
 ```bat
 git add .
-git commit -m "TikTok Chest Radar Cloud v10 Free - 5 slots and keepalive"
+git commit -m "Fix Render Playwright build with Docker"
 git push origin main
 ```
 
-Do not commit `.env`, Telegram tokens, signing keys, or credentials.
+Render should redeploy from the updated `render.yaml`. If you created the service manually rather than through a Blueprint, set its runtime/language to Docker and its Dockerfile path to `./Dockerfile`.
+
+## Render environment variables
+
+Set these in Render Dashboard → Service → Environment:
+
+- `TELEGRAM_BOT_TOKEN`: a newly rotated Telegram bot token (the token pasted in the earlier chat must be revoked).
+- `TELEGRAM_CHAT_ID`: `-5323236615` if this remains your intended destination.
+- `DASHBOARD_PASSWORD`: a unique password.
+- `SIGN_API_KEY_1`, `SIGN_API_KEY_2`: optional valid signing-service keys; leave blank if unavailable.
+
+Other settings are declared in `render.yaml`.
+
+## Free-plan limitations
+
+Five LIVE slots are configured, but this is not a guarantee that Chromium plus five WebSocket sessions will fit in Render Free's 512 MB RAM. Monitor Render Metrics and Events. If the service exits with an out-of-memory error, reduce `MAX_CONCURRENCY` and `SCAN_CONCURRENCY` to 2 or 3 in Render Environment and redeploy.
+
+Free filesystem data is ephemeral and can be lost on restart, deploy, or spin-down. An external cron service must call `https://YOUR-SERVICE.onrender.com/keepalive` periodically; a cron job that does not make an HTTP request to this service will not keep it awake. Keepalive does not prevent platform restarts or guarantee 24/7 uptime.
+
+## Detection limitations
+
+- LIVE discovery is limited to rooms surfaced by TikTok's LIVE feed.
+- TikTok can block or challenge headless Chromium.
+- Events delivered to a session can be detected, but a chest that started before the bot joined may be missed if TikTok does not send a current-state snapshot.
+- This unofficial integration may break if TikTok changes its Webcast protocol or signing requirements.
