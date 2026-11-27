@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: tiktok-chest-radar-cloud
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt && python -m playwright install --with-deps chromium
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        value: "-5323236615"
+      - key: SIGN_API_KEY_1
+        sync: false
+      - key: SIGN_API_KEY_2
+        sync: false
+      - key: DASHBOARD_PASSWORD
+        sync: false
+      - key: DATA_DIR
+        value: /var/data
+      - key: HEADLESS
+        value: "1"
+      - key: AUTO_START
+        value: "1"
+      - key: SCAN_CONCURRENCY
+        value: "10"
+      - key: RETRY_SECONDS
+        value: "30"
+    disk:
+      name: chest-radar-cloud-data
+      mountPath: /var/data
+      sizeGB: 1
