@@ -12,10 +12,6 @@ services:
         sync: false
       - key: TELEGRAM_CHAT_ID
         value: "-5323236615"
-      - key: SIGN_API_KEY_1
-        sync: false
-      - key: SIGN_API_KEY_2
-        sync: false
       - key: DASHBOARD_PASSWORD
         sync: false
       - key: DATA_DIR

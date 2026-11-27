@@ -41,6 +41,14 @@ except ImportError as exc:
         "TikTokLive is missing. Install dependencies with: pip install -r requirements.txt"
     ) from exc
 
+# No private signing API keys are used in this build. TikTokLive's default
+# public/free signer is still required to obtain signed WebSocket URLs.
+# Remove legacy variables so an old Render Environment value cannot silently
+# override the no-key mode. The SDK then uses its default unauthenticated client.
+for _legacy_sign_key in ("SIGN_API_KEY", "SIGN_API_KEY_1", "SIGN_API_KEY_2"):
+    os.environ.pop(_legacy_sign_key, None)
+WebDefaults.tiktok_sign_api_key = None
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR))).expanduser()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -232,16 +240,6 @@ class Radar:
         self.telegram_tasks: set[asyncio.Task] = set()
         self.telegram_error: str | None = None
         self.telegram_sent = 0
-        self.sign_keys = [
-            os.environ.get("SIGN_API_KEY_1", "").strip(),
-            os.environ.get("SIGN_API_KEY_2", "").strip(),
-        ]
-        # Compatibility with a single older SIGN_API_KEY environment variable.
-        if not any(self.sign_keys) and os.environ.get("SIGN_API_KEY", "").strip():
-            self.sign_keys = [os.environ["SIGN_API_KEY"].strip()]
-        self.sign_keys = [key for key in self.sign_keys if key]
-        self.sign_key_counter = 0
-
         self._load_file(USERS_FILE, source="MANUAL")
         self._load_file(AUTO_FILE, source="AUTO")
         self._load_chest_history()
@@ -574,17 +572,9 @@ class Radar:
     async def _monitor_one(self, username: str, slot: int) -> int:
         key = username.lower()
         row = self._ensure_row(username, "AUTO" if key in self.auto_names else "MANUAL")
-        # TikTokLive snapshots the signing API key into each client's own
-        # signer during construction; this allows two keys to be alternated
-        # safely across concurrent sessions.
-        sign_key = None
-        if self.sign_keys:
-            sign_key = self.sign_keys[self.sign_key_counter % len(self.sign_keys)]
-            self.sign_key_counter += 1
-        client_kwargs: dict[str, Any] = {"unique_id": username}
-        if sign_key:
-            client_kwargs["web_kwargs"] = {"signer_kwargs": {"sign_api_key": sign_key}}
-        client = TikTokLiveClient(**client_kwargs)
+        # No signing API key is passed. TikTokLive uses its default public/free
+        # signer (unauthenticated Euler Stream client); provider rate limits apply.
+        client = TikTokLiveClient(unique_id=username)
         self.clients[key] = client
         row["connected"] = False
         row["status"] = "ĐANG BẮT TAY WEBSOCKET"
@@ -899,7 +889,7 @@ class Radar:
                 "sent": self.telegram_sent,
                 "error": self.telegram_error,
             },
-            "signing": {"configured_keys": len(self.sign_keys), "strategy": "round-robin per client"},
+            "signing": {"configured_keys": 0, "strategy": "default public/free signer • no API key"},
             "rows": rows,
             "events": list(self.events),
             "logs": list(self.logs),
@@ -1032,13 +1022,13 @@ async def on_shutdown() -> None:
 
 
 HTML = r'''<!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TikTok Chest Radar Cloud v10 Free · Telegram + Render</title>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TikTok Chest Radar Cloud V13 Free · Telegram + Render</title>
 <style>
 :root{color-scheme:dark;--bg:#070c15;--panel:#101b2b;--panel2:#0b1421;--line:#263a53;--text:#eaf3ff;--muted:#91a7c1;--cyan:#5de4e8;--green:#55e59a;--gold:#ffd36e;--red:#ff778d;--violet:#9b9cff}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% -8%,#17405a 0,transparent 38%),var(--bg);font:14px/1.45 Segoe UI,Arial,sans-serif;color:var(--text)}.wrap{max-width:1500px;margin:auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:20px}.brand{display:flex;gap:14px;align-items:center}.logo{width:50px;height:50px;border-radius:16px;background:linear-gradient(140deg,#23c5d5,#665eff);display:grid;place-items:center;font-size:26px;box-shadow:0 9px 30px #1c98be44}.eyebrow{font-size:10px;letter-spacing:2px;color:var(--cyan);font-weight:800}.title{font-size:25px;font-weight:850}.subtitle{color:var(--muted);font-size:12px}.pill,.tag{border:1px solid var(--line);background:#0d1828;border-radius:999px;padding:8px 13px;color:var(--muted);font-size:12px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-right:7px}.dot.on{background:var(--green);box-shadow:0 0 9px #55e59a}.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px}.stat,.panel{background:linear-gradient(180deg,#111e30,#0d1726);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 35px #0002}.stat{padding:15px 17px}.stat-label{color:var(--muted);font-size:11px}.stat-value{font-size:28px;font-weight:850;margin-top:4px}.stat-hint{font-size:10px;color:#7086a2}.layout{display:grid;grid-template-columns:330px 1fr;gap:14px;align-items:start}.panel{padding:17px}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.panel-title{font-size:14px;font-weight:800}.tag{font-size:9px;letter-spacing:.6px;padding:4px 8px;border-radius:7px}.controls{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:13px 0}.field label{display:block;color:var(--muted);font-size:10px;margin-bottom:5px}.field input{width:100%;background:#081321;border:1px solid #30445d;color:var(--text);padding:9px;border-radius:9px;outline:none}.switchrow{display:flex;align-items:center;gap:9px;margin:12px 0 8px;color:#dcecff;font-weight:700;font-size:12px}.switchrow input{accent-color:#42d2d9;width:17px;height:17px}.textarea{width:100%;height:106px;resize:vertical;border:1px solid #30445d;border-radius:10px;background:#081321;color:#e8f2ff;padding:11px;font:11px/1.6 Consolas,monospace;outline:none}.hint{color:#839bb7;font-size:10px;margin:6px 0}.btn{border:0;border-radius:10px;padding:10px 12px;font-weight:800;cursor:pointer;transition:.15s}.btn:hover{filter:brightness(1.1);transform:translateY(-1px)}.primary{background:linear-gradient(100deg,#25c9d2,#7180ff);color:#06131d;flex:1}.stop{background:#321c27;color:#ffa4b5;border:1px solid #784054;min-width:82px}.secondary{background:#18283c;color:#c3d6ec;border:1px solid #30465f}.actions{display:flex;gap:8px;margin-top:12px}.full{width:100%;margin-top:8px}.note{border-top:1px solid var(--line);margin-top:15px;padding-top:12px;color:#8da3bd;font-size:10px;line-height:1.65}.note b{color:#e0ecfa}.rightcol{display:grid;gap:13px}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:850px}th{text-align:left;color:#8299b4;font-size:9px;text-transform:uppercase;letter-spacing:.8px;padding:9px;border-bottom:1px solid var(--line)}td{padding:10px 9px;border-bottom:1px solid #1b2b40;font-size:11px;vertical-align:middle}tbody tr:last-child td{border-bottom:0}.user{font-weight:800;color:#edf5ff}.sub{color:#8299b4;font-size:9px;margin-top:3px}.status{display:inline-flex;align-items:center;border-radius:7px;padding:4px 7px;font-size:9px;background:#14263b;color:#a9c6e5;white-space:nowrap}.status.chest{background:#3c2e14;color:#ffdb82;border:1px solid #80632a}.status.err{background:#351c28;color:#ff9eae}.status.off{background:#1b2838;color:#8ca2bb}.status.ok{background:#12362f;color:#88f2c1;border:1px solid #276950}.link{color:var(--cyan);text-decoration:none}.link:hover{text-decoration:underline}.events{display:grid;gap:7px;max-height:260px;overflow:auto}.event{border:1px solid #293d57;background:#0b1523;border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:30px 1fr auto;gap:9px;align-items:center}.event-icon{width:29px;height:29px;border-radius:9px;display:grid;place-items:center;background:#382c16;color:#ffd773}.event-name{font-weight:800;font-size:11px}.event-desc{font-size:9px;color:#90a6bf;margin-top:3px;overflow-wrap:anywhere}.event-time{font-size:9px;color:#8ca1b9;white-space:nowrap}.logs{max-height:160px;overflow:auto;font:10px/1.6 Consolas,monospace}.logline{padding:3px 0;border-bottom:1px solid #17263a;color:#9eb1c8}.logline .time{color:#607995;margin-right:7px}.logline.error{color:#ff9baa}.logline.chest{color:#ffda7b}.logline.discovery{color:#88e6ed}.empty{padding:20px;text-align:center;color:#7c92ad;font-size:11px}.toast{position:fixed;right:20px;bottom:20px;padding:12px 15px;background:#173047;border:1px solid #3f6c8e;border-radius:12px;box-shadow:0 10px 40px #0008;display:none;z-index:9}.foot{text-align:center;color:#526982;font-size:9px;margin:16px 0 4px}.health{font-size:9px;color:#8fa9c4}.health.good{color:#71e8ad}.discoveryline{color:#a9c1db;font-size:10px;line-height:1.6;margin-top:9px}
 @media(max-width:1000px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,1fr)}}@media(max-width:650px){.wrap{padding:12px}.top{align-items:flex-start;flex-direction:column}.stats{grid-template-columns:repeat(2,1fr)}.title{font-size:21px}}
 </style></head><body><div class="wrap">
-<header class="top"><div class="brand"><div class="logo">🎁</div><div><div class="eyebrow">RENDER FREE • LOW-MEMORY MODE</div><div class="title">TIKTOK CHEST RADAR <span style="color:var(--cyan)">CLOUD v10 FREE</span></div><div class="subtitle">RENDER FREE • Headless • Telegram alert • web countdown</div></div></div><div class="pill"><span class="dot" id="runDot"></span><span id="runText">ĐANG DỪNG</span></div></header>
+<header class="top"><div class="brand"><div class="logo">🎁</div><div><div class="eyebrow">RENDER FREE • LOW-MEMORY MODE</div><div class="title">TIKTOK CHEST RADAR <span style="color:var(--cyan)">CLOUD V13 FREE</span></div><div class="subtitle">RENDER FREE • Headless • Telegram alert • web countdown</div></div></div><div class="pill"><span class="dot" id="runDot"></span><span id="runText">ĐANG DỪNG</span></div></header>
 <section class="stats">
  <div class="stat"><div class="stat-label">LIVE TÌM ĐƯỢC</div><div class="stat-value" id="countTargets">0</div><div class="stat-hint">Username từ LIVE feed</div></div>
  <div class="stat"><div class="stat-label">WEBSOCKET ĐÃ KẾT NỐI</div><div class="stat-value" id="countConnected">0/5</div><div class="stat-hint">Phiên LIVE đang nghe</div></div>
@@ -1057,7 +1047,7 @@ HTML = r'''<!doctype html>
  <button class="btn secondary full" id="notifyBtn">Bật thông báo trình duyệt</button>
  <button class="btn secondary full" id="telegramTestBtn">Gửi thử Telegram</button>
  <div class="discoveryline" id="telegramInfo">Telegram: chưa kiểm tra cấu hình.</div>
- <div class="discoveryline" id="signInfo">Signing keys: chưa đọc cấu hình.</div>
+ <div class="discoveryline" id="signInfo">Signer: mặc định public/free • không cần API key riêng.</div>
  <div class="discoveryline" id="discoveryInfo">Auto Discovery: chưa chạy.</div>
  <div class="note"><b>Không báo rương giả:</b> chỉ đánh dấu khi WebSocket nhận <b>EnvelopeEvent</b> hoặc <b>SuperFanBoxEvent</b>. Không dò từ khóa trong comment.<br><br><b>Kiểm tra sâu:</b> listener được đăng ký trước khi connect; bật xử lý payload đầu tiên; theo dõi số WebSocket batch và Webcast message để biết luồng có dữ liệu thật hay không.<br><br><b>Đọc trạng thái đúng:</b> “Đã kết nối • chưa thấy rương” không có nghĩa phòng chắc chắn không có rương; có thể sự kiện đã gửi trước lúc bot vào hoặc TikTok không phát lại cho người vào sau.</div>
  </aside><main class="rightcol">
@@ -1076,7 +1066,7 @@ async function refresh(){try{const r=await fetch('/api/state');const d=await r.j
  $('countTargets').textContent=d.counts.targets;$('countConnected').textContent=d.counts.connected+'/'+d.concurrency;$('countBatches').textContent=d.counts.ws_batches;$('countMessages').textContent=d.counts.webcast_messages;$('countChests').textContent=d.counts.chests;$('rowCount').textContent=d.rows.length+' USERS';$('eventCount').textContent=d.events.length+' EVENTS';$('runDot').className='dot'+(d.running?' on':'');$('runText').textContent=d.running?'ĐANG QUÉT':'ĐANG DỪNG';
  const di=d.discovery||{};$('discoveryInfo').textContent=`Auto Discovery: ${d.auto_discovery?'BẬT':'TẮT'} • ${di.total||0} phát hiện • ${di.rounds||0} vòng cuộn • lần đọc gần nhất ${fmt(di.last_at)}${di.error?' • lỗi: '+di.error:''}`;
  const tg=d.telegram||{};$('telegramInfo').textContent=`Telegram: ${tg.configured?'ĐÃ CẤU HÌNH':'CHƯA CẤU HÌNH'} • gửi thành công ${tg.sent||0}${tg.error?' • lỗi: '+tg.error:''}`;
- const sk=d.signing||{};$('signInfo').textContent=`Signing API keys: ${sk.configured_keys||0}/2 • ${sk.strategy||'—'}`;
+ const sk=d.signing||{};$('signInfo').textContent=`Ký WebSocket: ${sk.strategy||'mặc định không cần API key'}`;
  $('usersBody').innerHTML=d.rows.length?d.rows.map(x=>`<tr><td><div class="user">@${esc(x.username)}</div><div class="sub">${x.source==='AUTO'?'TỰ TÌM':'THỦ CÔNG'} • room ${esc(x.room_id||'—')}</div><div class="sub"><a class="link" href="https://www.tiktok.com/@${encodeURIComponent(x.username)}/live" target="_blank" rel="noreferrer">Mở LIVE ↗</a></div></td><td><span class="status ${stClass(x.status)}">${esc(x.status)}</span>${x.error?`<div class="sub">${esc(x.error)}</div>`:''}</td><td><span class="health ${x.stream_health==='CÓ DỮ LIỆU'?'good':''}">${esc(x.stream_health)}</span><div class="sub">${x.packet_age_seconds==null?'Chưa có packet':x.packet_age_seconds+' giây trước'}</div></td><td>${x.ws_batches}</td><td>${x.webcast_messages}<div class="sub">unknown ${x.unknown_messages} • envelope candidates ${x.envelope_candidates||0}</div><div class="sub">${esc(x.last_event_type||'')}</div></td><td><b>${x.chest_count}</b></td><td>${fmt(x.last_chest||x.last_packet||x.connected_at)}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">Chưa có LIVE nào được phát hiện từ feed.</td></tr>';
  $('events').innerHTML=d.events.length?d.events.map(e=>`<div class="event"><div class="event-icon">🎁</div><div><div class="event-name">${esc(e.kind)} • @${esc(e.username)}</div><div class="event-desc">ID ${esc(e.envelope_id||'không có')} • business_type ${esc(e.business_type??'không rõ')} • coins ${esc(e.coins??'—')} • số người ${esc(e.recipient_count??'—')} • Ratio ${esc(e.ratio_text||'Chưa đủ dữ liệu')}</div><div class="event-desc"><a class="link" href="${esc(e.url)}" target="_blank" rel="noreferrer">Mở phòng LIVE ↗</a> · <a class="link" href="${esc(e.timer_url||'#')}" target="_blank" rel="noreferrer">Đếm ngược ↗</a></div></div><div class="event-time">${fmt(e.time)}</div></div>`).join(''):'<div class="empty">Chưa có sự kiện rương được gửi tới các phiên đang nghe.</div>';
  $('logs').innerHTML=d.logs.map(l=>`<div class="logline ${l.level==='ERROR'?'error':l.level==='CHEST'?'chest':l.level==='DISCOVERY'?'discovery':''}"><span class="time">${fmt(l.time)}</span>[${esc(l.level)}] ${esc(l.message)}</div>`).join('');

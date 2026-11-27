@@ -1,61 +1,70 @@
-# TikTok Chest Radar Cloud V11 — Docker build fix
+# TikTok Chest Radar Cloud V13 — no signing API key
 
-This update fixes the Render build failure shown in the V10 log.
+Render Docker build for the cloud dashboard, LIVE discovery, WebSocket event
+monitoring, Telegram alerts, and per-chest countdown pages.
 
-## Why V10 failed
+## V13 changes
 
-V10 used the Render native Python runtime with:
+- Removes `SIGN_API_KEY`, `SIGN_API_KEY_1`, and `SIGN_API_KEY_2` from the
+  application configuration and Render Blueprint.
+- Clears legacy signing-key environment variables at process startup and sets
+  `WebDefaults.tiktok_sign_api_key = None`.
+- Creates `TikTokLiveClient` without signer key arguments, so TikTokLive uses
+  its default unauthenticated public/free signing client.
+- Keeps the Docker/Chromium build fix (`libatomic1` plus Playwright headless
+  Chromium installation).
+- Keeps the requested maximum of five LIVE slots; Render Free memory may
+  require lowering this to one or two if the service is restarted for OOM.
 
-```sh
-python -m playwright install --with-deps chromium
-```
+## Important signing limitation
 
-The `--with-deps` option tries to install Linux system packages. Render's native build environment attempted to switch to root (`su`) and failed with `Authentication failure`.
-
-## What V11 changes
-
-- Switches Render Blueprint to `runtime: docker`.
-- Installs Python dependencies and headless Chromium inside the Docker image build, where package installation runs with root permissions.
-- Uses Playwright `1.65.2`, matching the version resolved in the supplied Render build log.
-- Installs Chromium headless shell only to reduce image size; the application runs Chromium headless.
-- Keeps the Free plan and the requested five LIVE slots.
-- Keeps `/health` and `/keepalive` endpoints.
-- Keeps all credentials as Render environment variables; no secrets are committed.
-
-## Update the GitHub repository
-
-Copy the contents of this `TikTokChestRadar` folder into the root of your cloned `botttik` repository. Keep the repository's existing `.git` folder. Do not copy `.env`.
-
-Then run:
-
-```bat
-git add .
-git commit -m "Fix Render Playwright build with Docker"
-git push origin main
-```
-
-Render should redeploy from the updated `render.yaml`. If you created the service manually rather than through a Blueprint, set its runtime/language to Docker and its Dockerfile path to `./Dockerfile`.
+“No API key” means no private Euler Stream signing key is needed or passed.
+TikTokLive still uses its default hosted signing provider to obtain the signed
+WebSocket URL. The unauthenticated/free tier can have stricter rate limits,
+capacity limits, or service outages. Removing the key does not remove that
+external signing dependency and does not guarantee every LIVE connection.
 
 ## Render environment variables
 
-Set these in Render Dashboard → Service → Environment:
+Set these in Render Dashboard → Environment:
 
-- `TELEGRAM_BOT_TOKEN`: a newly rotated Telegram bot token (the token pasted in the earlier chat must be revoked).
-- `TELEGRAM_CHAT_ID`: `-5323236615` if this remains your intended destination.
-- `DASHBOARD_PASSWORD`: a unique password.
-- `SIGN_API_KEY_1`, `SIGN_API_KEY_2`: optional valid signing-service keys; leave blank if unavailable.
+- `TELEGRAM_BOT_TOKEN`: a newly rotated Telegram bot token. Revoke the token
+  that was pasted into an earlier chat.
+- `TELEGRAM_CHAT_ID`: the intended Telegram destination. The Blueprint defaults
+  to `-5323236615`.
+- `DASHBOARD_PASSWORD`: a strong, unique dashboard password.
 
-Other settings are declared in `render.yaml`.
+No signing API key variables are needed. Remove old `SIGN_API_KEY`,
+`SIGN_API_KEY_1`, and `SIGN_API_KEY_2` entries from Render Environment.
+Other defaults are declared in `render.yaml`.
 
-## Free-plan limitations
+## Deploy update
 
-Five LIVE slots are configured, but this is not a guarantee that Chromium plus five WebSocket sessions will fit in Render Free's 512 MB RAM. Monitor Render Metrics and Events. If the service exits with an out-of-memory error, reduce `MAX_CONCURRENCY` and `SCAN_CONCURRENCY` to 2 or 3 in Render Environment and redeploy.
+Copy this folder's contents into the root of the cloned Git repository, keeping
+the existing `.git` directory. Do not copy `.env` or secrets. Then run:
 
-Free filesystem data is ephemeral and can be lost on restart, deploy, or spin-down. An external cron service must call `https://YOUR-SERVICE.onrender.com/keepalive` periodically; a cron job that does not make an HTTP request to this service will not keep it awake. Keepalive does not prevent platform restarts or guarantee 24/7 uptime.
+```bat
+git add .
+git commit -m "V13 remove signing API keys"
+git push origin main
+```
+
+Render should deploy the new commit automatically when Auto-Deploy is enabled.
+
+## Keepalive
+
+Configure an external cron service to make a GET request to
+`https://YOUR-SERVICE.onrender.com/keepalive` every 10 minutes. This may reduce
+idle spin-down but cannot prevent platform restarts, free-plan quota limits,
+or guarantee 24/7 uptime.
 
 ## Detection limitations
 
-- LIVE discovery is limited to rooms surfaced by TikTok's LIVE feed.
-- TikTok can block or challenge headless Chromium.
-- Events delivered to a session can be detected, but a chest that started before the bot joined may be missed if TikTok does not send a current-state snapshot.
-- This unofficial integration may break if TikTok changes its Webcast protocol or signing requirements.
+- LIVE discovery is limited to rooms shown to the headless browser by TikTok's
+  LIVE feed. TikTok may block or challenge headless access.
+- The bot can detect events delivered to an active WebSocket session. A chest
+  that started before the bot joined may be missed when TikTok does not send a
+  current-state snapshot.
+- This is an unofficial integration; TikTok protocol changes can break it.
+- Do not treat an attempted connection as a verified LIVE scan; only a real
+  `ConnectEvent` confirms WebSocket connection.
