@@ -1,5 +1,6 @@
-# Use a Debian-based Python image so Playwright can install Chromium's
-# system libraries during the Docker build (the build runs as root).
+# Debian-based Python image. Install libatomic1 before invoking Playwright's
+# bundled Node runtime; otherwise Node can fail with "libatomic.so.1 not found"
+# before Playwright gets a chance to install the remaining browser dependencies.
 FROM python:3.14-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,6 +9,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 WORKDIR /app
+
+# Playwright's bundled Node executable links against libatomic.so.1.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./requirements.txt
 
