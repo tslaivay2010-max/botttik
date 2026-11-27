@@ -1,0 +1,21 @@
+TIKTOK CHEST RADAR V10 FREE - KEEPALIVE
+
+Muc dich:
+Goi HTTP den Render Free service moi 10 phut de co inbound request va han che service sleep.
+
+Cau hinh cron-job.org / uptime monitor:
+- Method: GET
+- URL: https://YOUR-SERVICE.onrender.com/keepalive
+- Interval: Every 10 minutes
+- Expected status: HTTP 200
+- Expected body contains: "ok": true
+
+Hoac endpoint:
+https://YOUR-SERVICE.onrender.com/health
+
+QUAN TRONG:
+- Thay YOUR-SERVICE bang hostname onrender.com that cua ban.
+- Cron job phai chay tu ben ngoai va that su GET vao URL tren.
+- Render Cron Job rieng la dich vu tinh phi, khong phai giai phap cron mien phi.
+- Pings khong ngan Render restart, vuot 750 free instance-hours/workspace/thang, hoac mat du lieu tam.
+- Free instance 512 MB RAM: 5 LIVE sessions + Chromium co the bi OOM. Neu Render restart/OOM, giam MAX_CONCURRENCY va SCAN_CONCURRENCY xuong 3 roi redeploy.

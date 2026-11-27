@@ -38,7 +38,7 @@ try:
     )
 except ImportError as exc:
     raise RuntimeError(
-        "Chua cai TikTokLive. Hay chay START.bat de cai thu vien truoc."
+        "TikTokLive is missing. Install dependencies with: pip install -r requirements.txt"
     ) from exc
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -50,7 +50,13 @@ EVENTS_FILE = DATA_DIR / "events.jsonl"
 PROFILE_DIR = DATA_DIR / "ChromeBetaRadarProfile"
 PUBLIC_BASE_URL = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
 MAX_TARGETS = 3000
-MAX_CONCURRENCY = 10
+# Render Free currently provides 512 MB RAM. This build allows five LIVE
+# WebSocket slots as requested, but Chromium + five streams can exceed memory
+# on some feeds; watch Render memory metrics and lower the setting if restarted.
+try:
+    MAX_CONCURRENCY = max(1, min(5, int(os.environ.get("MAX_CONCURRENCY", "5"))))
+except (TypeError, ValueError):
+    MAX_CONCURRENCY = 5
 
 
 def now_dt() -> datetime:
@@ -184,7 +190,7 @@ def telegram_text(item: dict[str, Any]) -> str:
 class StartRequest(BaseModel):
     usernames: list[str] = Field(default_factory=list)
     auto_discovery: bool = True
-    concurrency: int = Field(default=10, ge=1, le=MAX_CONCURRENCY)
+    concurrency: int = Field(default=MAX_CONCURRENCY, ge=1, le=MAX_CONCURRENCY)
     retry_seconds: int = Field(default=30, ge=10, le=300)
 
 
@@ -239,7 +245,7 @@ class Radar:
         self._load_file(USERS_FILE, source="MANUAL")
         self._load_file(AUTO_FILE, source="AUTO")
         self._load_chest_history()
-        self.log("Sẵn sàng • tự tìm LIVE • 10 phiên • Telegram + đồng hồ rương.")
+        self.log("Sẵn sàng • tự tìm LIVE • Render Free • tối đa 5 phiên LIVE • Telegram + đồng hồ rương.")
 
     def _load_chest_history(self) -> None:
         if not EVENTS_FILE.exists():
@@ -702,7 +708,7 @@ class Radar:
             "user_data_dir": str(PROFILE_DIR),
             "headless": True,
             "no_viewport": True,
-            "args": ["--disable-blink-features=AutomationControlled", "--disable-notifications", "--no-sandbox"],
+            "args": ["--disable-blink-features=AutomationControlled", "--disable-notifications", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--disable-background-networking", "--disable-extensions", "--no-zygote"],
         }
         self.log("Chạy discovery bằng Chromium headless trên Render Cloud.", "DISCOVERY")
         self.browser_context = await self.playwright.chromium.launch_persistent_context(**launch_options)
@@ -865,7 +871,7 @@ class Radar:
                 row["status"] = "ĐÃ DỪNG"
         self.queued.clear()
         self.active.clear()
-        self.log("Đã dừng toàn bộ 10-slot worker, WebSocket và Chromium headless discovery.", "STOP")
+        self.log("Đã dừng toàn bộ worker giới hạn theo gói Render, WebSocket và Chromium headless discovery.", "STOP")
 
     def state(self) -> dict[str, Any]:
         rows = []
@@ -917,7 +923,7 @@ class Radar:
 
 
 radar = Radar()
-app = FastAPI(title="TikTok Chest Radar Cloud", version="8.0.0")
+app = FastAPI(title="TikTok Chest Radar Cloud", version="10.0.0")
 security = HTTPBasic(auto_error=False)
 
 
@@ -931,8 +937,20 @@ def require_dashboard_auth(credentials: HTTPBasicCredentials | None = Depends(se
 
 
 @app.get("/health")
+@app.get("/keepalive")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "service": "TikTok Chest Radar Cloud", "version": "8.0.0", "running": radar.running, "headless": os.environ.get("HEADLESS", "1").lower() in ("1", "true", "yes")}
+    """Public, read-only heartbeat endpoint for external uptime monitors."""
+    connected = sum(1 for row in radar.rows.values() if row.get("connected"))
+    return {
+        "ok": True,
+        "service": "TikTok Chest Radar Cloud",
+        "version": "10.0.0",
+        "running": radar.running,
+        "connected_live_sessions": connected,
+        "max_live_sessions": MAX_CONCURRENCY,
+        "headless": os.environ.get("HEADLESS", "1").lower() in ("1", "true", "yes"),
+        "time": now_text(),
+    }
 
 
 @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_dashboard_auth)])
@@ -999,10 +1017,10 @@ async def chest_timer(chest_id: str) -> str:
 
 @app.on_event("startup")
 async def on_startup() -> None:
-    # Render-only mode: start discovery + the ten WebSocket workers automatically.
+    # Render-only mode: start discovery + configured LIVE WebSocket workers automatically.
     auto_start = os.environ.get("AUTO_START", "1").strip().lower() in ("1", "true", "yes", "on")
     if auto_start:
-        concurrency = min(MAX_CONCURRENCY, max(1, as_int(os.environ.get("SCAN_CONCURRENCY", "10")) or 10))
+        concurrency = min(MAX_CONCURRENCY, max(1, as_int(os.environ.get("SCAN_CONCURRENCY", str(MAX_CONCURRENCY))) or MAX_CONCURRENCY))
         retry_seconds = max(10, min(300, as_int(os.environ.get("RETRY_SECONDS", "30")) or 30))
         await radar.start([], True, concurrency, retry_seconds)
         radar.log("CLOUD AUTO-START: scanner chạy trên Render headless, không cần Windows/Chrome giao diện.", "START")
@@ -1014,16 +1032,16 @@ async def on_shutdown() -> None:
 
 
 HTML = r'''<!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TikTok Chest Radar Cloud v6 · Telegram + Render</title>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TikTok Chest Radar Cloud v10 Free · Telegram + Render</title>
 <style>
 :root{color-scheme:dark;--bg:#070c15;--panel:#101b2b;--panel2:#0b1421;--line:#263a53;--text:#eaf3ff;--muted:#91a7c1;--cyan:#5de4e8;--green:#55e59a;--gold:#ffd36e;--red:#ff778d;--violet:#9b9cff}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% -8%,#17405a 0,transparent 38%),var(--bg);font:14px/1.45 Segoe UI,Arial,sans-serif;color:var(--text)}.wrap{max-width:1500px;margin:auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:20px}.brand{display:flex;gap:14px;align-items:center}.logo{width:50px;height:50px;border-radius:16px;background:linear-gradient(140deg,#23c5d5,#665eff);display:grid;place-items:center;font-size:26px;box-shadow:0 9px 30px #1c98be44}.eyebrow{font-size:10px;letter-spacing:2px;color:var(--cyan);font-weight:800}.title{font-size:25px;font-weight:850}.subtitle{color:var(--muted);font-size:12px}.pill,.tag{border:1px solid var(--line);background:#0d1828;border-radius:999px;padding:8px 13px;color:var(--muted);font-size:12px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-right:7px}.dot.on{background:var(--green);box-shadow:0 0 9px #55e59a}.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px}.stat,.panel{background:linear-gradient(180deg,#111e30,#0d1726);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 35px #0002}.stat{padding:15px 17px}.stat-label{color:var(--muted);font-size:11px}.stat-value{font-size:28px;font-weight:850;margin-top:4px}.stat-hint{font-size:10px;color:#7086a2}.layout{display:grid;grid-template-columns:330px 1fr;gap:14px;align-items:start}.panel{padding:17px}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.panel-title{font-size:14px;font-weight:800}.tag{font-size:9px;letter-spacing:.6px;padding:4px 8px;border-radius:7px}.controls{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:13px 0}.field label{display:block;color:var(--muted);font-size:10px;margin-bottom:5px}.field input{width:100%;background:#081321;border:1px solid #30445d;color:var(--text);padding:9px;border-radius:9px;outline:none}.switchrow{display:flex;align-items:center;gap:9px;margin:12px 0 8px;color:#dcecff;font-weight:700;font-size:12px}.switchrow input{accent-color:#42d2d9;width:17px;height:17px}.textarea{width:100%;height:106px;resize:vertical;border:1px solid #30445d;border-radius:10px;background:#081321;color:#e8f2ff;padding:11px;font:11px/1.6 Consolas,monospace;outline:none}.hint{color:#839bb7;font-size:10px;margin:6px 0}.btn{border:0;border-radius:10px;padding:10px 12px;font-weight:800;cursor:pointer;transition:.15s}.btn:hover{filter:brightness(1.1);transform:translateY(-1px)}.primary{background:linear-gradient(100deg,#25c9d2,#7180ff);color:#06131d;flex:1}.stop{background:#321c27;color:#ffa4b5;border:1px solid #784054;min-width:82px}.secondary{background:#18283c;color:#c3d6ec;border:1px solid #30465f}.actions{display:flex;gap:8px;margin-top:12px}.full{width:100%;margin-top:8px}.note{border-top:1px solid var(--line);margin-top:15px;padding-top:12px;color:#8da3bd;font-size:10px;line-height:1.65}.note b{color:#e0ecfa}.rightcol{display:grid;gap:13px}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:850px}th{text-align:left;color:#8299b4;font-size:9px;text-transform:uppercase;letter-spacing:.8px;padding:9px;border-bottom:1px solid var(--line)}td{padding:10px 9px;border-bottom:1px solid #1b2b40;font-size:11px;vertical-align:middle}tbody tr:last-child td{border-bottom:0}.user{font-weight:800;color:#edf5ff}.sub{color:#8299b4;font-size:9px;margin-top:3px}.status{display:inline-flex;align-items:center;border-radius:7px;padding:4px 7px;font-size:9px;background:#14263b;color:#a9c6e5;white-space:nowrap}.status.chest{background:#3c2e14;color:#ffdb82;border:1px solid #80632a}.status.err{background:#351c28;color:#ff9eae}.status.off{background:#1b2838;color:#8ca2bb}.status.ok{background:#12362f;color:#88f2c1;border:1px solid #276950}.link{color:var(--cyan);text-decoration:none}.link:hover{text-decoration:underline}.events{display:grid;gap:7px;max-height:260px;overflow:auto}.event{border:1px solid #293d57;background:#0b1523;border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:30px 1fr auto;gap:9px;align-items:center}.event-icon{width:29px;height:29px;border-radius:9px;display:grid;place-items:center;background:#382c16;color:#ffd773}.event-name{font-weight:800;font-size:11px}.event-desc{font-size:9px;color:#90a6bf;margin-top:3px;overflow-wrap:anywhere}.event-time{font-size:9px;color:#8ca1b9;white-space:nowrap}.logs{max-height:160px;overflow:auto;font:10px/1.6 Consolas,monospace}.logline{padding:3px 0;border-bottom:1px solid #17263a;color:#9eb1c8}.logline .time{color:#607995;margin-right:7px}.logline.error{color:#ff9baa}.logline.chest{color:#ffda7b}.logline.discovery{color:#88e6ed}.empty{padding:20px;text-align:center;color:#7c92ad;font-size:11px}.toast{position:fixed;right:20px;bottom:20px;padding:12px 15px;background:#173047;border:1px solid #3f6c8e;border-radius:12px;box-shadow:0 10px 40px #0008;display:none;z-index:9}.foot{text-align:center;color:#526982;font-size:9px;margin:16px 0 4px}.health{font-size:9px;color:#8fa9c4}.health.good{color:#71e8ad}.discoveryline{color:#a9c1db;font-size:10px;line-height:1.6;margin-top:9px}
 @media(max-width:1000px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,1fr)}}@media(max-width:650px){.wrap{padding:12px}.top{align-items:flex-start;flex-direction:column}.stats{grid-template-columns:repeat(2,1fr)}.title{font-size:21px}}
 </style></head><body><div class="wrap">
-<header class="top"><div class="brand"><div class="logo">🎁</div><div><div class="eyebrow">10 PARALLEL WEBSOCKET SLOTS</div><div class="title">TIKTOK CHEST RADAR <span style="color:var(--cyan)">CLOUD v8</span></div><div class="subtitle">100% RENDER CLOUD • Headless • Telegram alert • web countdown</div></div></div><div class="pill"><span class="dot" id="runDot"></span><span id="runText">ĐANG DỪNG</span></div></header>
+<header class="top"><div class="brand"><div class="logo">🎁</div><div><div class="eyebrow">RENDER FREE • LOW-MEMORY MODE</div><div class="title">TIKTOK CHEST RADAR <span style="color:var(--cyan)">CLOUD v10 FREE</span></div><div class="subtitle">RENDER FREE • Headless • Telegram alert • web countdown</div></div></div><div class="pill"><span class="dot" id="runDot"></span><span id="runText">ĐANG DỪNG</span></div></header>
 <section class="stats">
  <div class="stat"><div class="stat-label">LIVE TÌM ĐƯỢC</div><div class="stat-value" id="countTargets">0</div><div class="stat-hint">Username từ LIVE feed</div></div>
- <div class="stat"><div class="stat-label">WEBSOCKET ĐÃ KẾT NỐI</div><div class="stat-value" id="countConnected">0/10</div><div class="stat-hint">Phiên LIVE đang nghe</div></div>
+ <div class="stat"><div class="stat-label">WEBSOCKET ĐÃ KẾT NỐI</div><div class="stat-value" id="countConnected">0/5</div><div class="stat-hint">Phiên LIVE đang nghe</div></div>
  <div class="stat"><div class="stat-label">GÓI WEBSOCKET</div><div class="stat-value" id="countBatches">0</div><div class="stat-hint">Response batch đã nhận</div></div>
  <div class="stat"><div class="stat-label">WEBCAST MESSAGES</div><div class="stat-value" id="countMessages">0</div><div class="stat-hint">Message đã parse trong packet</div></div>
  <div class="stat"><div class="stat-label">RƯƠNG PHÁT HIỆN</div><div class="stat-value" id="countChests">0</div><div class="stat-hint">Envelope + Super Fan Box</div></div>
@@ -1031,8 +1049,8 @@ HTML = r'''<!doctype html>
 <div class="layout"><aside class="panel">
  <div class="panel-head"><div class="panel-title">Cấu hình quét</div><span class="tag">TỰ ĐỘNG</span></div>
  <label class="switchrow"><input type="checkbox" id="autoDiscovery" checked> TỰ TÌM LIVE TRÊN TIKTOK</label>
- <div class="hint">Render chạy Chromium headless trong cloud, tự mở feed TikTok LIVE và thu thập các phòng được phân phối. Không cần máy Windows hoặc cửa sổ Chrome.</div>
- <div class="controls"><div class="field"><label>PHIÊN LIVE ĐỒNG THỜI</label><input id="concurrency" type="number" min="1" max="10" value="10"></div><div class="field"><label>THỬ LẠI (GIÂY)</label><input id="retry" type="number" min="10" max="300" value="30"></div></div>
+ <div class="hint">Render Free có 512 MB RAM. Bản này cấu hình tối đa 5 LIVE WebSocket song song cùng Chromium headless; nếu RAM tăng cao hoặc service restart, giảm xuống 2–3 phiên. Dùng cron bên ngoài gọi /keepalive mỗi 10 phút để hạn chế sleep; cron không ngăn Render restart hoặc hết 750 giờ miễn phí.</div>
+ <div class="controls"><div class="field"><label>PHIÊN LIVE ĐỒNG THỜI</label><input id="concurrency" type="number" min="1" max="5" value="5"></div><div class="field"><label>THỬ LẠI (GIÂY)</label><input id="retry" type="number" min="10" max="300" value="30"></div></div>
  <div class="panel-head" style="margin-top:15px"><div class="panel-title">Danh sách bổ sung (tùy chọn)</div><span class="tag">KHÔNG BẮT BUỘC</span></div>
  <textarea class="textarea" id="usernames" spellcheck="false" placeholder="Để trống để bot tự tìm LIVE&#10;Có thể dán username/link nếu muốn ưu tiên một vài phòng"></textarea>
  <div class="actions"><button class="btn primary" id="startBtn">▶ BẮT ĐẦU TỰ QUÉT</button><button class="btn stop" id="stopBtn">■ DỪNG</button></div>
@@ -1043,10 +1061,10 @@ HTML = r'''<!doctype html>
  <div class="discoveryline" id="discoveryInfo">Auto Discovery: chưa chạy.</div>
  <div class="note"><b>Không báo rương giả:</b> chỉ đánh dấu khi WebSocket nhận <b>EnvelopeEvent</b> hoặc <b>SuperFanBoxEvent</b>. Không dò từ khóa trong comment.<br><br><b>Kiểm tra sâu:</b> listener được đăng ký trước khi connect; bật xử lý payload đầu tiên; theo dõi số WebSocket batch và Webcast message để biết luồng có dữ liệu thật hay không.<br><br><b>Đọc trạng thái đúng:</b> “Đã kết nối • chưa thấy rương” không có nghĩa phòng chắc chắn không có rương; có thể sự kiện đã gửi trước lúc bot vào hoặc TikTok không phát lại cho người vào sau.</div>
  </aside><main class="rightcol">
-  <section class="panel"><div class="panel-head"><div class="panel-title">10 phiên giám sát LIVE</div><span class="tag" id="rowCount">0 USERS</span></div><div class="table-wrap"><table><thead><tr><th>LIVE / USER</th><th>Kết nối</th><th>Luồng</th><th>WS batch</th><th>Messages</th><th>Rương</th><th>Gần nhất</th></tr></thead><tbody id="usersBody"><tr><td colspan="7" class="empty">Bật tự tìm LIVE rồi bắt đầu quét.</td></tr></tbody></table></div></section>
+  <section class="panel"><div class="panel-head"><div class="panel-title">5 phiên giám sát LIVE (Free)</div><span class="tag" id="rowCount">0 USERS</span></div><div class="table-wrap"><table><thead><tr><th>LIVE / USER</th><th>Kết nối</th><th>Luồng</th><th>WS batch</th><th>Messages</th><th>Rương</th><th>Gần nhất</th></tr></thead><tbody id="usersBody"><tr><td colspan="7" class="empty">Bật tự tìm LIVE rồi bắt đầu quét.</td></tr></tbody></table></div></section>
   <section class="panel"><div class="panel-head"><div class="panel-title">Sự kiện rương vừa nhận</div><span class="tag" id="eventCount">0 EVENTS</span></div><div class="events" id="events"><div class="empty">Chưa nhận được EnvelopeEvent.</div></div></section>
   <section class="panel"><div class="panel-head"><div class="panel-title">Nhật ký kỹ thuật</div><span class="tag">CONNECTION / DISCOVERY / ERRORS</span></div><div class="logs" id="logs"><div class="empty">Đang chờ hoạt động...</div></div></section>
- </main></div><div class="foot">RADAR CLOUD DASHBOARD • TELEGRAM ALERTS • 10 LIVE SLOTS • Không cần Windows • Không tự động claim / tương tác tài khoản</div></div><div class="toast" id="toast"></div>
+ </main></div><div class="foot">RADAR CLOUD DASHBOARD • TELEGRAM ALERTS • 5 FREE LIVE SLOTS • Không cần Windows • Không tự động claim / tương tác tài khoản</div></div><div class="toast" id="toast"></div>
 <script>
 let previousEventIds=new Set(), notificationEnabled=false, firstLoad=true;
 const $=id=>document.getElementById(id);
@@ -1066,9 +1084,9 @@ async function refresh(){try{const r=await fetch('/api/state');const d=await r.j
  previousEventIds=new Set(d.events.map(e=>e.id));firstLoad=false;
  }catch(e){$('runText').textContent='MẤT KẾT NỐI DASHBOARD'}}
 async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Yêu cầu thất bại');return d}
-$('startBtn').onclick=async()=>{try{const raw=$('usernames').value.split(/[\n,;\s]+/).map(x=>x.trim()).filter(Boolean);const d=await post('/api/start',{usernames:raw,auto_discovery:$('autoDiscovery').checked,concurrency:Number($('concurrency').value||10),retry_seconds:Number($('retry').value||30)});toast('Đã chạy • tối đa '+d.concurrency+' phiên LIVE');refresh()}catch(e){toast(e.message)}};
+$('startBtn').onclick=async()=>{try{const raw=$('usernames').value.split(/[\n,;\s]+/).map(x=>x.trim()).filter(Boolean);const d=await post('/api/start',{usernames:raw,auto_discovery:$('autoDiscovery').checked,concurrency:Number($('concurrency').value||1),retry_seconds:Number($('retry').value||30)});toast('Đã chạy • tối đa '+d.concurrency+' phiên LIVE');refresh()}catch(e){toast(e.message)}};
 $('stopBtn').onclick=async()=>{try{await post('/api/stop');toast('Đã dừng Radar');refresh()}catch(e){toast(e.message)}};
 $('telegramTestBtn').onclick=async()=>{try{await post('/api/test-telegram');toast('Đã gửi tin nhắn thử Telegram');refresh()}catch(e){toast(e.message)}};
 $('notifyBtn').onclick=async()=>{if(!('Notification'in window)){toast('Trình duyệt không hỗ trợ thông báo');return}const p=await Notification.requestPermission();notificationEnabled=p==='granted';toast(notificationEnabled?'Đã bật thông báo rương':'Chưa cấp quyền thông báo')};
-refresh();setInterval(refresh,1800);
+refresh();setInterval(refresh,10000);
 </script></body></html>'''

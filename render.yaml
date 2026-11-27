@@ -1,8 +1,8 @@
 services:
   - type: web
-    name: tiktok-chest-radar-cloud
+    name: tiktok-chest-radar-free
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt && python -m playwright install --with-deps chromium
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /health
@@ -18,16 +18,14 @@ services:
       - key: DASHBOARD_PASSWORD
         sync: false
       - key: DATA_DIR
-        value: /var/data
+        value: /tmp/tiktok-chest-radar-data
       - key: HEADLESS
         value: "1"
       - key: AUTO_START
         value: "1"
+      - key: MAX_CONCURRENCY
+        value: "5"
       - key: SCAN_CONCURRENCY
-        value: "10"
+        value: "5"
       - key: RETRY_SECONDS
         value: "30"
-    disk:
-      name: chest-radar-cloud-data
-      mountPath: /var/data
-      sizeGB: 1
